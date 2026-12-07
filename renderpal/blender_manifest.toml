@@ -1,0 +1,27 @@
+schema_version = "1.0.0"
+
+id = "renderpal"
+version = "1.0.0"
+name = "RenderPal"
+tagline = "AI model-guided scene renderer for Blender"
+maintainer = "KP Labs (Kris Pruekvimolphan)"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+website = "https://github.com/krisppy/RenderPal"
+tags = ["3D View", "Render"]
+
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+[permissions]
+network = "Send model guide images and prompts to your AI provider"
+files = "Save generated AI renders and custom presets locally"
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  "/.git/",
+  "/*.zip",
+]
