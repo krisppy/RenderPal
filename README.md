@@ -10,7 +10,7 @@
 
 ---
 
-## Key Features (v1.0.0)
+## Key Features (v1.0.1)
 
 - **Model-Guided Camera & 3D Viewport Capture:** Captures your exact Blender composition across 5 clean guide passes (`Current`, `Clay`, `Solid`, `Material`, and Cycles-safe `Rendered`) and automatically hides overlays, gizmos, and camera background images during capture.
 - **3 Fidelity Modes & Aspect Ratios:** `Strict`, `Balanced`, and `Creative` geometry lock plus `Auto`, `16:9`, `1:1`, `4:3`, `3:2`, and `9:16` framing.
@@ -51,7 +51,7 @@
 
 ## Installation
 
-1. Download **`renderpal-v1.0.0.zip`** from the [GitHub Releases](https://github.com/krisppy/RenderPal/releases) page (or via [Gumroad](https://pkrisppy.gumroad.com/l/grjdpb)).
+1. Download **`renderpal-v1.0.1.zip`** from the [GitHub Releases](https://github.com/krisppy/RenderPal/releases) page (or via [Gumroad](https://pkrisppy.gumroad.com/l/grjdpb)).
 2. In **Blender 4.2 LTS – 5.3+**, open **Edit → Preferences → Get Extensions** (or **Add-ons → Install from Disk...**) and select the `.zip` file.
 3. Enable **RenderPal** and configure your AI / Image provider (or click **Import Keys from BlendPal**).
 

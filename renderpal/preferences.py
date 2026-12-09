@@ -19,7 +19,7 @@ PROVIDER_ITEMS = (
 
 IMAGE_PROVIDER_ITEMS = (
     ("SAME", "Same as AI Provider", "Use the main AI Provider for image generation (when supported)"),
-    ("OPENROUTER", "OpenRouter", "Use OpenRouter for image generation (Nano Banana 2.1, Gemini 3.1 Flash, Flux)"),
+    ("OPENROUTER", "OpenRouter", "Use OpenRouter for image generation (Nano Banana 3, Nano Banana 2.1, Gemini 3.1 Flash, Flux)"),
     ("GEMINI", "Google Gemini API", "Use Google AI Studio directly for image generation"),
     ("OPENAI", "OpenAI", "Use OpenAI /images/edits (gpt-image-1)"),
     ("ANTIGRAVITY_CLI", "Antigravity CLI (agy)", "Use Antigravity CLI image-generator"),
@@ -65,14 +65,14 @@ _VISION_ATTR_MAP = {
 
 _RECOMMENDED_MODELS = {
     "GEMINI": (
+        ("gemini-nano-banana-3", "Nano Banana 3"),
         ("gemini-nano-banana-2.1", "Nano Banana 2.1"),
-        ("gemini-3.1-flash-lite-image", "3.1 Flash Lite"),
-        ("gemini-3.1-flash-image", "3.1 Flash (NB 2)"),
+        ("gemini-3.1-flash-image", "3.1 Flash Image"),
     ),
     "OPENROUTER": (
+        ("google/gemini-nano-banana-3", "Nano Banana 3"),
         ("google/gemini-nano-banana-2.1", "Nano Banana 2.1"),
-        ("google/gemini-3.1-flash-lite-image", "3.1 Flash Lite"),
-        ("google/gemini-3.1-flash-image", "3.1 Flash (NB 2)"),
+        ("google/gemini-3.1-flash-image", "3.1 Flash Image"),
         ("black-forest-labs/flux-3-image", "Flux 3"),
     ),
     "OPENAI": (
