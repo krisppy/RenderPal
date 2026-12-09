@@ -106,6 +106,16 @@ BUILTIN_PRESETS = [
         ),
     },
     {
+        "id": "anime_gouache",
+        "name": "2D Anime / Gouache",
+        "description": "Hand-drawn Japanese anime film still with gouache backgrounds and clean cel linework",
+        "style_prompt": (
+            "2D hand-drawn Japanese anime film still, hand-painted gouache and watercolor background art, "
+            "soft cel-shaded characters with clean thin ink linework, simplified painterly foliage clusters, "
+            "puffy sunlit cumulus clouds, flat 2D animation aesthetic, not 3D, no photorealism."
+        ),
+    },
+    {
         "id": "none",
         "name": "None (Raw Prompt Only)",
         "description": "Use only your scene description without extra style directives",
@@ -120,7 +130,15 @@ _ENUM_CACHE = []
 def _custom_presets_path() -> str:
     if bpy is not None:
         try:
-            return bpy.utils.extension_path_user(__package__, path="presets.json", create=True)
+            base = bpy.utils.extension_path_user(__package__, path="", create=True)
+            target = os.path.join(base, "presets.json")
+            # Recover from v1.0.0/v1.0.1 where path="presets.json", create=True created a directory.
+            if os.path.isdir(target):
+                try:
+                    os.rmdir(target)
+                except OSError:
+                    pass
+            return target
         except Exception:
             pass
     base = os.path.join(tempfile.gettempdir(), "renderpal_user")

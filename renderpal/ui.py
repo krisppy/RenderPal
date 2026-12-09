@@ -34,15 +34,22 @@ def _wrap_prompt_lines(text: str, region_width: int) -> tuple[list[str], int]:
 
 def _draw_multiline_input(layout, data, prop_name: str, region_width: int) -> None:
     """Draw a native Blender 5.2+ multi-line word-wrapping textbox, with wrapped preview fallback for 4.2-5.1."""
+    val = (getattr(data, prop_name, "") or "").strip()
+    wrapped_lines, wrap_chars = _wrap_prompt_lines(val, region_width)
     if hasattr(layout, "textbox"):
         try:
-            layout.textbox(data, prop_name)
+            vis_lines = max(3, min(14, len(wrapped_lines) + (1 if len(wrapped_lines) >= 3 else 0)))
+            layout.textbox(data, prop_name, text="", initial_visible_lines=vis_lines)
             return
+        except TypeError:
+            try:
+                layout.textbox(data, prop_name, text="")
+                return
+            except Exception:
+                pass
         except Exception:
             pass
     layout.prop(data, prop_name, text="")
-    val = (getattr(data, prop_name, "") or "").strip()
-    wrapped_lines, wrap_chars = _wrap_prompt_lines(val, region_width)
     if wrapped_lines and (len(wrapped_lines) > 1 or len(val) > max(24, wrap_chars - 2)):
         p_box = layout.box()
         p_col = p_box.column(align=True)
