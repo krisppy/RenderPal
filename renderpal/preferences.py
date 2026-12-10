@@ -612,13 +612,10 @@ class RenderPalPreferences(bpy.types.AddonPreferences):
                 img_row.prop(self, "image_model")
             img_row.operator("renderpal.fetch_image_models", text="", icon="FILE_REFRESH")
 
-            recs = _RECOMMENDED_MODELS.get(img_prov)
-            if recs:
-                row = ibox.row(align=True)
-                row.label(text="Quick Pick:")
-                for mid, label in recs:
-                    op = row.operator("renderpal.set_model", text=label, depress=(self.image_model.strip() == mid))
-                    op.model_id = mid
+            note_col = ibox.column(align=True)
+            note_col.scale_y = 0.85
+            note_col.label(text="Note: Output quality depends on the image model you select.", icon="INFO")
+            note_col.label(text="For 8K output, Nano Banana 3 is currently the only supported choice.", icon="BLANK1")
 
         # 3. Capture & Output
         out_box = layout.box()

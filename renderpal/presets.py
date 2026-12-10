@@ -391,6 +391,17 @@ def format_environment_badge(
     return " · ".join(labels) if labels else "Auto"
 
 
+def rgb_to_hex(rgb) -> str:
+    """Convert a 3-float (0..1) RGB sequence into an uppercase #RRGGBB hex string."""
+    try:
+        r = max(0, min(255, int(round(float(rgb[0]) * 255.0))))
+        g = max(0, min(255, int(round(float(rgb[1]) * 255.0))))
+        b = max(0, min(255, int(round(float(rgb[2]) * 255.0))))
+        return f"#{r:02X}{g:02X}{b:02X}"
+    except Exception:
+        return ""
+
+
 def build_guided_prompt(
     user_prompt: str,
     preset_id: str,
@@ -401,6 +412,8 @@ def build_guided_prompt(
     atmosphere: str = "AUTO",
     film_look: str = "AUTO",
     protect_hero_material: bool = False,
+    accent_hex: str = "",
+    reference_specs: list[dict] | None = None,
 ) -> str:
     """Build the final model-guided editing prompt combining subject lock, scene description, and style."""
     scene_desc = (user_prompt or "").strip()
@@ -451,11 +464,57 @@ def build_guided_prompt(
     parts = [guide_rule]
     if pass_rule:
         parts.append(pass_rule)
+    if reference_specs:
+        ref_lines = [
+            "MULTI-IMAGE REFERENCE BINDING: Image 1 is the 3D spatial blockout and camera framing guide."
+        ]
+        for spec in reference_specs:
+            idx = int(spec.get("index", 2))
+            role = str(spec.get("role") or "HERO_PRODUCT").upper()
+            obj_name = str(spec.get("obj_name") or "").strip()
+            frame_hint = str(spec.get("frame_hint") or "").strip()
+            if role in ("HERO_PRODUCT", "HERO_CHARACTER"):
+                kind = "HERO CHARACTER" if role == "HERO_CHARACTER" else "HERO PRODUCT"
+                loc_clause = ""
+                if obj_name and frame_hint:
+                    loc_clause = f" onto the 3D placeholder '{obj_name}' located at {frame_hint} in Image 1"
+                elif obj_name:
+                    loc_clause = f" onto the 3D placeholder '{obj_name}' in Image 1"
+                elif frame_hint:
+                    loc_clause = f" at {frame_hint} in Image 1"
+                else:
+                    loc_clause = " onto the primary hero placeholder in Image 1"
+                facing = str(spec.get("facing") or "AUTO").upper()
+                facing_map = {
+                    "TOWARD_CAMERA": ", oriented facing TOWARD the camera (front / front 3/4 view)",
+                    "AWAY_CAMERA": ", oriented facing AWAY from the camera (rear / rear 3/4 view)",
+                    "LEFT": ", oriented facing toward the LEFT side of the frame",
+                    "RIGHT": ", oriented facing toward the RIGHT side of the frame",
+                }
+                facing_clause = facing_map.get(facing, "")
+                ref_lines.append(
+                    f"Image {idx} is the {kind} REFERENCE: place the exact subject from Image {idx}{loc_clause}{facing_clause}, "
+                    f"matching Image 1's camera angle, perspective, scale, contact shadows, and scene lighting while "
+                    f"strictly preserving Image {idx}'s identity, silhouette, colors, and details."
+                )
+            elif role == "STYLE_LIGHTING":
+                ref_lines.append(
+                    f"Image {idx} is a STYLE & LIGHTING REFERENCE: match its lighting mood, color palette, and photographic treatment while keeping Image 1's 3D layout."
+                )
+            else:
+                ref_lines.append(
+                    f"Image {idx} is a PROP / MATERIAL REFERENCE: incorporate its surface texture, material finish, or prop design naturally into the scene."
+                )
+        parts.append(" ".join(ref_lines))
     if protect_hero_material:
         parts.append(
             "PROTECT HERO MATERIAL: Strictly preserve the hero 3D subject's exact base colors, paint hues, textures, "
             "and markings from the guide image. Do NOT change or replace its base color; ONLY add realistic scene lighting, "
             "reflections, shadows, and subtle environmental wear (scratches, dust, wetness, grime) over its original surface."
+        )
+    if accent_hex:
+        parts.append(
+            f"EXACT COLOR CONSTRAINT: Accurately feature the exact hex color {accent_hex} for the primary brand/accent element."
         )
     parts.append(f"Scene description: {scene_desc}.")
     if env_summary:

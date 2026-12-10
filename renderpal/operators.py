@@ -112,8 +112,36 @@ class RENDERPAL_OT_generate(bpy.types.Operator):
         target_ar = detected_ar if rp.aspect_ratio == "AUTO" else rp.aspect_ratio
         target_size = rp.image_size
         if not edition.is_pro() and target_size != "1K":
-            self.report({"INFO"}, "2K and 4K output require RenderPal Pro. Rendering at 1K.")
+            self.report({"INFO"}, "2K, 4K, and 8K output require RenderPal Pro. Rendering at 1K.")
             target_size = "1K"
+
+        accent_hex = presets.rgb_to_hex(rp.accent_color) if rp.use_accent_hex else ""
+
+        reference_paths: list[str] = []
+        reference_specs: list[dict] = []
+        if edition.is_pro() and len(rp.references) > 0:
+            for ref in list(rp.references)[:4]:
+                raw_fp = (ref.filepath or "").strip()
+                if not raw_fp:
+                    continue
+                abs_fp = bpy.path.abspath(raw_fp)
+                if not os.path.isfile(abs_fp):
+                    continue
+                img_idx = len(reference_paths) + 2
+                reference_paths.append(abs_fp)
+                obj = ref.hero_object
+                obj_name = obj.name if obj else ""
+                frame_hint = capture.describe_object_in_frame(context, obj) if obj else ""
+                reference_specs.append(
+                    {
+                        "index": img_idx,
+                        "role": ref.role,
+                        "facing": ref.facing,
+                        "obj_name": obj_name,
+                        "frame_hint": frame_hint,
+                    }
+                )
+
         full_prompt = presets.build_guided_prompt(
             user_prompt=rp.prompt,
             preset_id=rp.preset,
@@ -124,18 +152,22 @@ class RENDERPAL_OT_generate(bpy.types.Operator):
             atmosphere=rp.env_atmosphere,
             film_look=rp.env_film_look,
             protect_hero_material=(rp.protect_hero_material and edition.is_pro()),
+            accent_hex=accent_hex,
+            reference_specs=reference_specs,
         )
 
         output_dir = history.get_output_dir(prefs)
         save_guide_copy = bool(getattr(prefs, "save_guide_copy", False)) if prefs else False
         prompt_hint = rp.prompt
         cancel_ev = state.runtime.reset_cancel()
+        req_timeout = 240 if target_size in ("4K", "8K") else 180
 
         rp.is_busy = True
         rp.busy_label = "Rendering..."
         rp.last_elapsed = 0.0
         state.runtime.start_time = time.time()
-        state.append_log(wm, "INFO", f"Captured {w}x{h} ({rp.guide_pass}, {target_size}) -> {cfg['provider']} ({cfg['image_model']})")
+        ref_log = f", +{len(reference_paths)} ref" if reference_paths else ""
+        state.append_log(wm, "INFO", f"Captured {w}x{h} ({rp.guide_pass}, {target_size}{ref_log}) -> {cfg['provider']} ({cfg['image_model']})")
         bpy.app.timers.register(_elapsed_ticker, first_interval=0.5)
         state.tag_redraw_view3d()
 
@@ -153,8 +185,9 @@ class RENDERPAL_OT_generate(bpy.types.Operator):
                     image_path=guide_path,
                     aspect_ratio=target_ar,
                     image_size=target_size,
-                    timeout=180,
+                    timeout=req_timeout,
                     cancel_event=cancel_ev,
+                    reference_paths=reference_paths,
                 )
             except Exception as exc:
                 err_msg = str(exc)
@@ -991,6 +1024,23 @@ class RENDERPAL_OT_check_updates(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class RENDERPAL_OT_copy_prompt(bpy.types.Operator):
+    bl_idname = "renderpal.copy_prompt"
+    bl_label = "Copy Prompt"
+    bl_description = "Copy the scene prompt text to your clipboard"
+
+    @classmethod
+    def poll(cls, context):
+        wm = getattr(context, "window_manager", None)
+        rp = getattr(wm, "renderpal", None) if wm else None
+        return bool(rp and rp.prompt.strip())
+
+    def execute(self, context):
+        context.window_manager.clipboard = context.window_manager.renderpal.prompt
+        self.report({"INFO"}, "Prompt copied to clipboard.")
+        return {"FINISHED"}
+
+
 class RENDERPAL_OT_clear_prompt(bpy.types.Operator):
     bl_idname = "renderpal.clear_prompt"
     bl_label = "Clear Prompt"
@@ -1086,6 +1136,23 @@ class RENDERPAL_OT_enhance_blockout_idea(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class RENDERPAL_OT_copy_blockout_idea(bpy.types.Operator):
+    bl_idname = "renderpal.copy_blockout_idea"
+    bl_label = "Copy 3D Idea"
+    bl_description = "Copy the 3D Scene Blockout idea text to your clipboard"
+
+    @classmethod
+    def poll(cls, context):
+        wm = getattr(context, "window_manager", None)
+        rp = getattr(wm, "renderpal", None) if wm else None
+        return bool(rp and rp.blockout_idea.strip())
+
+    def execute(self, context):
+        context.window_manager.clipboard = context.window_manager.renderpal.blockout_idea
+        self.report({"INFO"}, "3D Blockout idea copied to clipboard.")
+        return {"FINISHED"}
+
+
 class RENDERPAL_OT_clear_blockout_idea(bpy.types.Operator):
     bl_idname = "renderpal.clear_blockout_idea"
     bl_label = "Clear 3D Idea"
@@ -1100,6 +1167,366 @@ class RENDERPAL_OT_clear_blockout_idea(bpy.types.Operator):
     def execute(self, context):
         context.window_manager.renderpal.blockout_idea = ""
         state.tag_redraw_view3d()
+        return {"FINISHED"}
+
+
+class RENDERPAL_OT_add_reference(bpy.types.Operator):
+    bl_idname = "renderpal.add_reference"
+    bl_label = "Add Reference Image"
+    bl_description = "Add a reference image (Hero Product, Character, Style, or Material) for multi-image rendering (Pro)"
+
+    filepath: StringProperty(subtype="FILE_PATH", default="")
+    filter_image: bpy.props.BoolProperty(default=True, options={"HIDDEN"})
+
+    def invoke(self, context, event):
+        if not edition.is_pro():
+            self.report({"WARNING"}, f"Multi-Reference Images require RenderPal Pro ({edition.PRO_STORE_URL}).")
+            return {"CANCELLED"}
+        rp = context.window_manager.renderpal
+        if len(rp.references) >= 4:
+            self.report({"WARNING"}, "Maximum of 4 reference images reached.")
+            return {"CANCELLED"}
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        if not edition.is_pro():
+            self.report({"WARNING"}, f"Multi-Reference Images require RenderPal Pro ({edition.PRO_STORE_URL}).")
+            return {"CANCELLED"}
+        rp = context.window_manager.renderpal
+        if len(rp.references) >= 4:
+            self.report({"WARNING"}, "Maximum of 4 reference images reached.")
+            return {"CANCELLED"}
+        fp = (self.filepath or "").strip()
+        if not fp:
+            return {"CANCELLED"}
+        item = rp.references.add()
+        item.filepath = fp
+        item.role = "HERO_PRODUCT"
+        active_obj = getattr(context, "active_object", None)
+        if active_obj and getattr(active_obj, "type", "") == "MESH":
+            item.hero_object = active_obj
+        rp.show_references = True
+        state.tag_redraw_view3d()
+        return {"FINISHED"}
+
+
+class RENDERPAL_OT_remove_reference(bpy.types.Operator):
+    bl_idname = "renderpal.remove_reference"
+    bl_label = "Remove Reference"
+    bl_description = "Remove this reference image slot"
+
+    index: IntProperty(default=0, min=0)
+
+    def execute(self, context):
+        rp = context.window_manager.renderpal
+        if 0 <= self.index < len(rp.references):
+            rp.references.remove(self.index)
+            state.tag_redraw_view3d()
+            return {"FINISHED"}
+        return {"CANCELLED"}
+
+
+class RENDERPAL_OT_pick_active_hero(bpy.types.Operator):
+    bl_idname = "renderpal.pick_active_hero"
+    bl_label = "Use Active Object"
+    bl_description = "Assign the currently active Blender object as the 3D blockout target for this reference"
+
+    index: IntProperty(default=0, min=0)
+
+    def execute(self, context):
+        rp = context.window_manager.renderpal
+        obj = getattr(context, "active_object", None)
+        if obj is None:
+            self.report({"WARNING"}, "Select a 3D placeholder object in the viewport first.")
+            return {"CANCELLED"}
+        if 0 <= self.index < len(rp.references):
+            rp.references[self.index].hero_object = obj
+            self.report({"INFO"}, f"Linked hero target: {obj.name}")
+            state.tag_redraw_view3d()
+            return {"FINISHED"}
+        return {"CANCELLED"}
+
+
+class RENDERPAL_OT_refine_upscale(bpy.types.Operator):
+    bl_idname = "renderpal.refine_upscale"
+    bl_label = "Refine / Upscale"
+    bl_description = "Refine and upscale the selected gallery render to high resolution (2K/4K/8K) without re-capturing (Pro)"
+
+    @classmethod
+    def poll(cls, context):
+        wm = getattr(context, "window_manager", None)
+        rp = getattr(wm, "renderpal", None) if wm else None
+        return bool(rp and not rp.is_busy)
+
+    def execute(self, context):
+        if not edition.is_pro():
+            self.report({"WARNING"}, f"Refine / Upscale is a RenderPal Pro feature ({edition.PRO_STORE_URL}).")
+            return {"CANCELLED"}
+
+        prefs = preferences.get_prefs(context)
+        cfg = preferences.resolve_image_config(prefs)
+        if not cfg["configured"]:
+            self.report({"ERROR"}, f"Image Generator not configured: {cfg['status_hint']}. Open Settings.")
+            return {"CANCELLED"}
+
+        renders = history.list_renders(history.get_output_dir(prefs))
+        if not renders:
+            self.report({"WARNING"}, "Generate a render first before refining or upscaling.")
+            return {"CANCELLED"}
+
+        wm = context.window_manager
+        rp = wm.renderpal
+        idx = max(0, min(len(renders) - 1, rp.history_index))
+        src_path = renders[idx]
+        if not os.path.isfile(src_path):
+            self.report({"WARNING"}, "Selected render file does not exist.")
+            return {"CANCELLED"}
+
+        target_size = rp.image_size if rp.image_size in ("2K", "4K", "8K") else "4K"
+        target_ar = "AUTO" if rp.aspect_ratio == "AUTO" else rp.aspect_ratio
+        user_notes = (rp.prompt or "").strip()
+        refine_prompt = (
+            f"ULTRA-HIGH-DEFINITION REFINE & UPSCALE ({target_size}): Enhance and upscale the attached rendered image "
+            "with razor-sharp micro-textures, crisp edges, realistic surface micro-detail, clean anti-aliased highlights, "
+            "and accurate global illumination. Strictly preserve the exact composition, camera framing, subjects, colors, "
+            "and lighting of the input image without inventing new objects or shifting geometry."
+        )
+        if user_notes:
+            refine_prompt += f" Refinement notes: {user_notes}."
+
+        output_dir = history.get_output_dir(prefs)
+        cancel_ev = state.runtime.reset_cancel()
+        req_timeout = 240 if target_size in ("4K", "8K") else 180
+
+        rp.is_busy = True
+        rp.busy_label = f"Upscaling ({target_size})..."
+        rp.last_elapsed = 0.0
+        state.runtime.start_time = time.time()
+        state.append_log(wm, "INFO", f"Refining {os.path.basename(src_path)} -> {target_size} via {cfg['image_model']}")
+        bpy.app.timers.register(_elapsed_ticker, first_interval=0.5)
+        state.tag_redraw_view3d()
+
+        def _worker():
+            raw_bytes = None
+            out_ext = "png"
+            err_msg = ""
+            try:
+                raw_bytes, out_ext = api_client.edit_image(
+                    provider=cfg["provider"],
+                    base_url=cfg["base_url"],
+                    api_key=cfg["api_key"],
+                    model=cfg["image_model"],
+                    prompt=refine_prompt,
+                    image_path=src_path,
+                    aspect_ratio=target_ar,
+                    image_size=target_size,
+                    timeout=req_timeout,
+                    cancel_event=cancel_ev,
+                )
+            except Exception as exc:
+                err_msg = str(exc)
+
+            def _finish():
+                wm_cur = getattr(bpy.context, "window_manager", None)
+                rp_cur = getattr(wm_cur, "renderpal", None) if wm_cur else None
+                elapsed = max(0.0, time.time() - state.runtime.start_time)
+                if err_msg:
+                    if rp_cur:
+                        rp_cur.is_busy = False
+                        rp_cur.busy_label = ""
+                        rp_cur.last_elapsed = elapsed
+                    state.append_log(wm_cur, "ERROR", err_msg)
+                    state.tag_redraw_view3d()
+                    return
+
+                if raw_bytes:
+                    saved_path = history.save_render_bytes(
+                        raw_bytes=raw_bytes,
+                        ext=out_ext,
+                        output_dir=output_dir,
+                        prompt_hint=f"upscale_{target_size.lower()}",
+                    )
+                    history.clear_preview_cache()
+                    history.get_preview_icon_id(saved_path)
+                    prefs_cur = preferences.get_prefs(bpy.context)
+                    viewer_mode = getattr(prefs_cur, "auto_image_viewer", "AUTO_OPEN") if prefs_cur else "AUTO_OPEN"
+                    open_image_in_viewer(saved_path, mode=viewer_mode)
+                    if rp_cur:
+                        rp_cur.history_index = 0
+                        rp_cur.show_preview = True
+                    state.append_log(wm_cur, "INFO", f"Upscaled {os.path.basename(saved_path)} ({target_size}) in {elapsed:.1f}s")
+
+                if rp_cur:
+                    rp_cur.is_busy = False
+                    rp_cur.busy_label = ""
+                    rp_cur.last_elapsed = elapsed
+                state.tag_redraw_view3d()
+
+            state.runtime.enqueue_main_thread(_finish)
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"FINISHED"}
+
+
+class RENDERPAL_OT_split_hero_bg(bpy.types.Operator):
+    bl_idname = "renderpal.split_hero_bg"
+    bl_label = "Split Hero & BG"
+    bl_description = "Retoucher die-cut: split the selected gallery render into 2 layers — Hero (RGBA alpha) + Clean Background Plate (Pro)"
+
+    @classmethod
+    def poll(cls, context):
+        wm = getattr(context, "window_manager", None)
+        rp = getattr(wm, "renderpal", None) if wm else None
+        return bool(rp and not rp.is_busy)
+
+    def execute(self, context):
+        if not edition.is_pro():
+            self.report({"WARNING"}, f"Split Hero & BG is a RenderPal Pro feature ({edition.PRO_STORE_URL}).")
+            return {"CANCELLED"}
+
+        prefs = preferences.get_prefs(context)
+        cfg = preferences.resolve_image_config(prefs)
+        if not cfg["configured"]:
+            self.report({"ERROR"}, f"Image Generator not configured: {cfg['status_hint']}. Open Settings.")
+            return {"CANCELLED"}
+
+        renders = history.list_renders(history.get_output_dir(prefs))
+        if not renders:
+            self.report({"WARNING"}, "Generate a full-scene render first before splitting Hero & BG.")
+            return {"CANCELLED"}
+
+        wm = context.window_manager
+        rp = wm.renderpal
+        idx = max(0, min(len(renders) - 1, rp.history_index))
+        src_path = renders[idx]
+        if not os.path.isfile(src_path):
+            self.report({"WARNING"}, "Selected render file does not exist.")
+            return {"CANCELLED"}
+
+        target_size = rp.image_size if rp.image_size in ("1K", "2K", "4K", "8K") else "2K"
+        target_ar = "AUTO" if rp.aspect_ratio == "AUTO" else rp.aspect_ratio
+        output_dir = history.get_output_dir(prefs)
+        cancel_ev = state.runtime.reset_cancel()
+        req_timeout = 240 if target_size in ("4K", "8K") else 180
+
+        hero_prompt = (
+            "COMMERCIAL RETOUCHER DIE-CUT (TRANSPARENT RGBA PNG): Strictly isolate and extract ONLY the primary hero "
+            "subject from this rendered image onto a 100% transparent RGBA alpha background. Preserve EVERY pixel, "
+            "camera angle, silhouette, environment reflection, paint highlight, glass reflection, and lighting on the "
+            "hero subject 100% identically. Remove the entire background, sky, road/ground, and cast shadows cleanly "
+            "with razor-sharp anti-aliased cutout edges. Output a transparent PNG."
+        )
+        bg_prompt = (
+            "COMMERCIAL RETOUCHER CLEAN PLATE: Completely remove the primary hero subject and its cast shadow from "
+            "this rendered image. Seamlessly inpaint the occluded road, ground, walls, foliage, and background behind "
+            "where the hero was so the result is a clean, empty background plate matching the exact camera framing, "
+            "perspective, lighting, colors, and atmosphere of the original image."
+        )
+
+        rp.is_busy = True
+        rp.busy_label = "Split 1/2: Hero (RGBA)..."
+        rp.last_elapsed = 0.0
+        state.runtime.start_time = time.time()
+        state.append_log(wm, "INFO", f"Splitting {os.path.basename(src_path)} ({target_size}) into Hero RGBA + Clean BG...")
+        bpy.app.timers.register(_elapsed_ticker, first_interval=0.5)
+        state.tag_redraw_view3d()
+
+        def _set_busy_label(lbl: str):
+            def _u():
+                wm_c = getattr(bpy.context, "window_manager", None)
+                rp_c = getattr(wm_c, "renderpal", None) if wm_c else None
+                if rp_c and rp_c.is_busy:
+                    rp_c.busy_label = lbl
+                    state.tag_redraw_view3d()
+            state.runtime.enqueue_main_thread(_u)
+
+        def _worker():
+            hero_bytes, hero_ext = None, "png"
+            bg_bytes, bg_ext = None, "png"
+            err_msg = ""
+            try:
+                hero_bytes, hero_ext = api_client.edit_image(
+                    provider=cfg["provider"],
+                    base_url=cfg["base_url"],
+                    api_key=cfg["api_key"],
+                    model=cfg["image_model"],
+                    prompt=hero_prompt,
+                    image_path=src_path,
+                    aspect_ratio=target_ar,
+                    image_size=target_size,
+                    timeout=req_timeout,
+                    cancel_event=cancel_ev,
+                    transparent_bg=True,
+                )
+                if cancel_ev.is_set():
+                    raise RuntimeError("Split cancelled.")
+                _set_busy_label("Split 2/2: Clean BG...")
+                bg_bytes, bg_ext = api_client.edit_image(
+                    provider=cfg["provider"],
+                    base_url=cfg["base_url"],
+                    api_key=cfg["api_key"],
+                    model=cfg["image_model"],
+                    prompt=bg_prompt,
+                    image_path=src_path,
+                    aspect_ratio=target_ar,
+                    image_size=target_size,
+                    timeout=req_timeout,
+                    cancel_event=cancel_ev,
+                    transparent_bg=False,
+                )
+            except Exception as exc:
+                err_msg = str(exc)
+
+            def _finish():
+                wm_cur = getattr(bpy.context, "window_manager", None)
+                rp_cur = getattr(wm_cur, "renderpal", None) if wm_cur else None
+                elapsed = max(0.0, time.time() - state.runtime.start_time)
+                saved = []
+                if bg_bytes:
+                    saved.append(
+                        history.save_render_bytes(
+                            raw_bytes=bg_bytes,
+                            ext=bg_ext,
+                            output_dir=output_dir,
+                            prompt_hint="bg_clean",
+                        )
+                    )
+                if hero_bytes:
+                    saved.append(
+                        history.save_render_bytes(
+                            raw_bytes=hero_bytes,
+                            ext=hero_ext,
+                            output_dir=output_dir,
+                            prompt_hint="hero_rgba",
+                        )
+                    )
+                if saved:
+                    history.clear_preview_cache()
+                    for sp in saved:
+                        history.get_preview_icon_id(sp)
+                    prefs_cur = preferences.get_prefs(bpy.context)
+                    viewer_mode = getattr(prefs_cur, "auto_image_viewer", "AUTO_OPEN") if prefs_cur else "AUTO_OPEN"
+                    open_image_in_viewer(saved[-1], mode=viewer_mode)
+                    if rp_cur:
+                        rp_cur.history_index = 0
+                        rp_cur.show_preview = True
+
+                if rp_cur:
+                    rp_cur.is_busy = False
+                    rp_cur.busy_label = ""
+                    rp_cur.last_elapsed = elapsed
+
+                if err_msg:
+                    state.append_log(wm_cur, "ERROR", err_msg)
+                else:
+                    names = ", ".join(os.path.basename(p) for p in saved)
+                    state.append_log(wm_cur, "INFO", f"Saved {len(saved)} split layers ({names}) in {elapsed:.1f}s")
+                state.tag_redraw_view3d()
+
+            state.runtime.enqueue_main_thread(_finish)
+
+        threading.Thread(target=_worker, daemon=True).start()
         return {"FINISHED"}
 
 
@@ -1135,10 +1562,17 @@ _CLASSES = (
     RENDERPAL_OT_generate_blockout,
     RENDERPAL_OT_clear_blockout,
     RENDERPAL_OT_enhance_blockout_idea,
+    RENDERPAL_OT_copy_blockout_idea,
     RENDERPAL_OT_clear_blockout_idea,
     RENDERPAL_OT_reset_environment,
     RENDERPAL_OT_check_updates,
+    RENDERPAL_OT_copy_prompt,
     RENDERPAL_OT_clear_prompt,
+    RENDERPAL_OT_add_reference,
+    RENDERPAL_OT_remove_reference,
+    RENDERPAL_OT_pick_active_hero,
+    RENDERPAL_OT_refine_upscale,
+    RENDERPAL_OT_split_hero_bg,
     RENDERPAL_OT_clear_log,
 )
 

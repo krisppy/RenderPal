@@ -17,10 +17,45 @@ _STANDARD_RATIOS = (
     ("3:2", 3.0 / 2.0),
     ("16:9", 16.0 / 9.0),
     ("21:9", 21.0 / 9.0),
+    ("4:5", 4.0 / 5.0),
     ("3:4", 3.0 / 4.0),
     ("2:3", 2.0 / 3.0),
     ("9:16", 9.0 / 16.0),
 )
+
+
+def describe_object_in_frame(context, obj) -> str:
+    """Return a concise 2D camera-frame location & size hint for a 3D placeholder object."""
+    if bpy is None or context is None or obj is None:
+        return ""
+    try:
+        from bpy_extras.object_utils import world_to_camera_view
+        from mathutils import Vector
+
+        scene = getattr(context, "scene", None)
+        cam = getattr(scene, "camera", None) if scene else None
+        if scene is None or cam is None:
+            loc = obj.matrix_world.translation
+            return f"world position ({loc.x:.1f}, {loc.y:.1f}, {loc.z:.1f})"
+
+        corners = getattr(obj, "bound_box", None)
+        if corners:
+            pts = [world_to_camera_view(scene, cam, obj.matrix_world @ Vector(c)) for c in corners]
+        else:
+            pts = [world_to_camera_view(scene, cam, obj.matrix_world.translation)]
+
+        xs = [p.x for p in pts]
+        ys = [p.y for p in pts]
+        cx = max(0.0, min(1.0, (min(xs) + max(xs)) * 0.5))
+        cy = max(0.0, min(1.0, (min(ys) + max(ys)) * 0.5))
+        h_frac = max(0.05, min(1.0, max(ys) - min(ys)))
+
+        horiz = "left" if cx < 0.37 else ("right" if cx > 0.63 else "center")
+        vert = "lower" if cy < 0.37 else ("upper" if cy > 0.63 else "middle")
+        pos_str = "center" if (horiz == "center" and vert == "middle") else f"{vert}-{horiz}"
+        return f"{pos_str} of frame (x={int(round(cx * 100))}%, y={int(round(cy * 100))}%, ~{int(round(h_frac * 100))}% frame height)"
+    except Exception:
+        return ""
 
 
 def detect_aspect_ratio(width: int, height: int) -> str:

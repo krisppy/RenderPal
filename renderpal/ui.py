@@ -166,9 +166,12 @@ class RENDERPAL_PT_main(bpy.types.Panel):
             b_enh.alignment = "RIGHT"
             b_enh.enabled = not rp.is_busy
             b_enh.operator("renderpal.enhance_blockout_idea", text="Enhance", icon="SHADERFX")
+            b_cpy = b_enh.row(align=True)
+            b_cpy.enabled = bool(rp.blockout_idea.strip())
+            b_cpy.operator("renderpal.copy_blockout_idea", text="", icon="COPYDOWN")
             b_clr = b_enh.row(align=True)
             b_clr.enabled = bool(rp.blockout_idea.strip()) and not rp.is_busy
-            b_clr.operator("renderpal.clear_blockout_idea", text="", icon="X")
+            b_clr.operator("renderpal.clear_blockout_idea", text="", icon="TRASH")
 
             _draw_multiline_input(b_box, rp, "blockout_idea", region_w)
             b_box.prop(rp, "blockout_style")
@@ -180,6 +183,40 @@ class RENDERPAL_PT_main(bpy.types.Panel):
             if blockout.has_active_blockout(context):
                 brow.operator("renderpal.clear_blockout", text="", icon="TRASH")
 
+        # 2d. Reference Images (Hero Product / Character / Style) (Pro)
+        r_box = layout.box()
+        r_hdr = r_box.row(align=True)
+        n_refs = len(rp.references)
+        if edition.is_pro():
+            r_lbl = f"Reference Images ({n_refs}/4)" if n_refs else "Reference Images"
+        else:
+            r_lbl = "Reference Images (Pro)"
+        r_hdr.prop(
+            rp,
+            "show_references",
+            text=r_lbl,
+            icon="TRIA_DOWN" if rp.show_references else "TRIA_RIGHT",
+            emboss=False,
+        )
+        if rp.show_references:
+            add_row = r_box.row(align=True)
+            add_row.enabled = n_refs < 4 and not rp.is_busy
+            add_row.operator("renderpal.add_reference", text="Add Reference Image", icon="FILE_IMAGE")
+            for idx, ref in enumerate(rp.references):
+                slot = r_box.box()
+                s_hdr = slot.row(align=True)
+                fname = os.path.basename(ref.filepath) if ref.filepath else "(No file)"
+                s_hdr.label(text=f"Img {idx + 2}: {fname}", icon="IMAGE_DATA")
+                rm = s_hdr.operator("renderpal.remove_reference", text="", icon="X")
+                rm.index = idx
+                slot.prop(ref, "role", text="Role")
+                if ref.role in ("HERO_PRODUCT", "HERO_CHARACTER"):
+                    slot.prop(ref, "facing", text="Facing")
+                    t_row = slot.row(align=True)
+                    t_row.prop(ref, "hero_object", text="Target")
+                    pick = t_row.operator("renderpal.pick_active_hero", text="", icon="EYEDROPPER")
+                    pick.index = idx
+
         # 3. Scene Prompt Row (native multi-line word-wrapping textbox)
         p_hdr = layout.row(align=True)
         p_hdr.label(text="Prompt:")
@@ -187,9 +224,12 @@ class RENDERPAL_PT_main(bpy.types.Panel):
         enh_sub.alignment = "RIGHT"
         enh_sub.enabled = not rp.is_busy
         enh_sub.operator("renderpal.enhance_prompt", text="Enhance", icon="SHADERFX")
+        cpy_sub = enh_sub.row(align=True)
+        cpy_sub.enabled = bool(rp.prompt.strip())
+        cpy_sub.operator("renderpal.copy_prompt", text="", icon="COPYDOWN")
         clr_sub = enh_sub.row(align=True)
         clr_sub.enabled = bool(rp.prompt.strip()) and not rp.is_busy
-        clr_sub.operator("renderpal.clear_prompt", text="", icon="X")
+        clr_sub.operator("renderpal.clear_prompt", text="", icon="TRASH")
         _draw_multiline_input(layout, rp, "prompt", region_w)
 
         # 4. Guide & Format (collapsible)
@@ -211,6 +251,11 @@ class RENDERPAL_PT_main(bpy.types.Panel):
             col.prop(rp, "fidelity")
             prot_lbl = "Protect Hero Material" if edition.is_pro() else "Protect Hero Material (Pro)"
             col.prop(rp, "protect_hero_material", text=prot_lbl)
+            hex_row = col.row(align=True)
+            hex_row.prop(rp, "use_accent_hex", text="Hex Color")
+            if rp.use_accent_hex:
+                hex_row.prop(rp, "accent_color", text="")
+                hex_row.label(text=presets.rgb_to_hex(rp.accent_color))
 
         # 5. Primary Render Button
         act_col = layout.column()
@@ -286,6 +331,13 @@ class RENDERPAL_PT_main(bpy.types.Panel):
                 scene_row.operator("renderpal.match_scene", text=match_lbl, icon="LIGHT_SUN")
                 if scene_setup.has_active_setup(context):
                     scene_row.operator("renderpal.revert_scene", text="Revert", icon="LOOP_BACK")
+
+                up_row = layout.row(align=True)
+                up_target = rp.image_size if rp.image_size in ("2K", "4K", "8K") else "4K"
+                up_lbl = f"Upscale ({up_target})" if edition.is_pro() else "Upscale (Pro)"
+                up_row.operator("renderpal.refine_upscale", text=up_lbl, icon="IMAGE_RGB")
+                split_lbl = "Split Hero & BG" if edition.is_pro() else "Split Hero (Pro)"
+                up_row.operator("renderpal.split_hero_bg", text=split_lbl, icon="RENDERLAYERS")
 
                 if rp.last_scene_summary:
                     s_box = layout.box()

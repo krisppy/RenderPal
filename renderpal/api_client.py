@@ -329,6 +329,7 @@ def _edit_image_antigravity(
     image_size: str = "1K",
     timeout: int = 180,
     cancel_event=None,
+    reference_paths: list[str] | None = None,
 ):
     exe = resolve_cli_binary("ANTIGRAVITY_CLI", custom_path)
     if not exe:
@@ -339,11 +340,16 @@ def _edit_image_antigravity(
         if (aspect_ratio and aspect_ratio != "AUTO")
         else " Preserve the exact aspect ratio and framing of the input image."
     )
-    res_note = f" Target resolution: {image_size}." if image_size in ("2K", "4K") else ""
+    res_note = f" Target resolution: {image_size}." if image_size in ("2K", "4K", "8K") else ""
+    ref_list = [p for p in (reference_paths or []) if p and os.path.isfile(p)]
+    ref_note = ""
+    if ref_list:
+        ref_joined = ", ".join(f"`{p}`" for p in ref_list)
+        ref_note = f" Additional reference image files (Image 2..{len(ref_list) + 1}): {ref_joined}."
     full_prompt = (
-        f"Edit the existing image file at `{image_path}` using your built-in image-generator subagent with this brief: {prompt}.{ar_note}{res_note} "
+        f"Edit the existing image file at `{image_path}` (Image 1){ref_note} using your built-in image-generator subagent with this brief: {prompt}.{ar_note}{res_note} "
         "Do NOT run any shell commands or MCP tools (such as Canva or Flow). "
-        "Launch invoke_subagent with TypeName='image-generator', pass the exact input image path and instructions in its Prompt, "
+        "Launch invoke_subagent with TypeName='image-generator', pass the exact input image path(s) and instructions in its Prompt, "
         "stop calling tools and wait for it to finish, then reply with the exact absolute file path to the saved edited image."
     )
     cmd = [
@@ -491,15 +497,16 @@ def _edit_image_codex(
     image_size: str = "1K",
     timeout: int = 180,
     cancel_event=None,
+    reference_paths: list[str] | None = None,
 ):
     exe = resolve_cli_binary("CODEX_CLI", custom_path)
     if not exe:
         raise RuntimeError("OpenAI Codex CLI (codex) not found. Install it or set its path in RenderPal Preferences.")
 
     ar_note = f" Aspect ratio: {aspect_ratio}." if (aspect_ratio and aspect_ratio != "AUTO") else ""
-    res_note = f" Target resolution: {image_size}." if image_size in ("2K", "4K") else ""
+    res_note = f" Target resolution: {image_size}." if image_size in ("2K", "4K", "8K") else ""
     full_prompt = (
-        f"Use your built-in image_generation tool to edit/transform the attached reference image according to this brief: {prompt}.{ar_note}{res_note} "
+        f"Use your built-in image_generation tool to edit/transform the attached reference image(s) according to this brief: {prompt}.{ar_note}{res_note} "
         "Do NOT run shell commands, do NOT write Python/SVG/HTML code to draw an image, and do NOT modify any files. "
         "Call the built-in image_generation tool once and reply with the saved image path."
     )
@@ -520,8 +527,11 @@ def _edit_image_codex(
         tmp_dir,
         "-i",
         os.path.abspath(image_path),
-        "-",
     ]
+    for rp in (reference_paths or []):
+        if rp and os.path.isfile(rp):
+            cmd.extend(["-i", os.path.abspath(rp)])
+    cmd.append("-")
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE,
@@ -670,6 +680,7 @@ def _gemini_native_edit_image(
     aspect_ratio: str = "AUTO",
     image_size: str = "1K",
     timeout: int = 180,
+    extra_images: list[tuple[bytes, str]] | None = None,
 ):
     if not (api_key or "").strip():
         raise RuntimeError("Gemini API Key is empty. Enter it in RenderPal Preferences.")
@@ -681,20 +692,16 @@ def _gemini_native_edit_image(
     img_cfg = {}
     if aspect_ratio and aspect_ratio != "AUTO":
         img_cfg["aspectRatio"] = aspect_ratio
-    if image_size in ("1K", "2K", "4K"):
+    if image_size in ("1K", "2K", "4K", "8K"):
         img_cfg["imageSize"] = image_size
     if img_cfg:
         gen_cfg["imageConfig"] = img_cfg
-    b64 = base64.b64encode(raw_bytes).decode("ascii")
+    parts = [{"inlineData": {"mimeType": mime, "data": base64.b64encode(raw_bytes).decode("ascii")}}]
+    for r_bytes, r_mime in (extra_images or []):
+        parts.append({"inlineData": {"mimeType": r_mime, "data": base64.b64encode(r_bytes).decode("ascii")}})
+    parts.append({"text": prompt})
     payload = {
-        "contents": [
-            {
-                "parts": [
-                    {"inlineData": {"mimeType": mime, "data": b64}},
-                    {"text": prompt},
-                ]
-            }
-        ],
+        "contents": [{"parts": parts}],
         "generationConfig": gen_cfg,
     }
     req = urllib.request.Request(
@@ -733,6 +740,8 @@ def _openai_images_edit_endpoint(
     ext: str,
     prompt: str,
     timeout: int = 180,
+    extra_images: list[tuple[bytes, str, str]] | None = None,
+    transparent_bg: bool = False,
 ):
     boundary = "----RenderPalMultipartBoundary7MA4YWxkTrZu0gW"
     parts = []
@@ -747,15 +756,24 @@ def _openai_images_edit_endpoint(
     _add_field("model", (model or "gpt-image-1").strip())
     _add_field("prompt", prompt)
     _add_field("n", "1")
-    parts.append(
-        (
-            f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="image"; filename="guide.{ext}"\r\n'
-            f"Content-Type: {mime}\r\n\r\n"
-        ).encode("utf-8")
-        + raw_bytes
-        + b"\r\n"
-    )
+    if transparent_bg:
+        _add_field("background", "transparent")
+        _add_field("output_format", "png")
+
+    all_imgs = [(raw_bytes, mime, ext, f"guide.{ext}")]
+    for i, (r_bytes, r_mime, r_ext) in enumerate(extra_images or [], start=2):
+        all_imgs.append((r_bytes, r_mime, r_ext, f"ref_{i}.{r_ext}"))
+    field_name = "image[]" if len(all_imgs) > 1 else "image"
+    for ibytes, imime, _iext, fname in all_imgs:
+        parts.append(
+            (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="{field_name}"; filename="{fname}"\r\n'
+                f"Content-Type: {imime}\r\n\r\n"
+            ).encode("utf-8")
+            + ibytes
+            + b"\r\n"
+        )
     parts.append(f"--{boundary}--\r\n".encode("utf-8"))
     body = b"".join(parts)
 
@@ -793,8 +811,10 @@ def edit_image(
     image_size: str = "1K",
     timeout: int = 180,
     cancel_event=None,
+    reference_paths: list[str] | None = None,
+    transparent_bg: bool = False,
 ):
-    """Transform a 3D guide image into a finished AI render using the configured provider."""
+    """Transform a 3D guide image (+ optional reference images) into a finished AI render."""
     prov = (provider or "GEMINI").upper()
     if prov in ("ANTHROPIC", "CLAUDE_CLI"):
         raise RuntimeError(
@@ -804,6 +824,13 @@ def edit_image(
         image_path=image_path,
         image_data_url=image_data_url,
     )
+    valid_refs: list[tuple[str, bytes, str, str]] = []
+    for rp in (reference_paths or [])[:4]:
+        if rp and os.path.isfile(rp):
+            rb, rm, rext, _, _ = _load_image_for_edit(image_path=rp)
+            valid_refs.append((rp, rb, rm, rext))
+    ref_disk_paths = [r[0] for r in valid_refs]
+
     try:
         if prov == "ANTIGRAVITY_CLI":
             return _edit_image_antigravity(
@@ -814,22 +841,8 @@ def edit_image(
                 image_size=image_size,
                 timeout=max(180, timeout),
                 cancel_event=cancel_event,
+                reference_paths=ref_disk_paths,
             )
-        if prov == "ANTHROPIC":
-            return _anthropic_completion(
-                base_url=base_url,
-                api_key=api_key,
-                model=model or PROVIDER_DEFAULTS["ANTHROPIC"]["vision_model"],
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                img_bytes=raw_bytes,
-                img_mime=img_mime,
-                timeout=timeout,
-            )
-
-        if prov == "CLAUDE_CLI":
-            pt = f"{system_prompt}\n\n{user_prompt}\n\nInspect the image file at: {disk_path}"
-            return _claude_cli_completion(base_url, model, pt, timeout=timeout, cancel_event=cancel_event)
 
         if prov == "CODEX_CLI":
             return _edit_image_codex(
@@ -840,6 +853,7 @@ def edit_image(
                 image_size=image_size,
                 timeout=max(180, timeout),
                 cancel_event=cancel_event,
+                reference_paths=ref_disk_paths,
             )
         if prov == "GEMINI":
             return _gemini_native_edit_image(
@@ -851,30 +865,30 @@ def edit_image(
                 aspect_ratio=aspect_ratio,
                 image_size=image_size,
                 timeout=timeout,
+                extra_images=[(r[1], r[2]) for r in valid_refs],
             )
         headers = _build_headers(prov, api_key)
         if prov == "OPENROUTER":
             if not (api_key or "").strip():
                 raise RuntimeError("OpenRouter API Key is empty. Enter it in RenderPal Preferences.")
             data_url = f"data:{mime};base64,{base64.b64encode(raw_bytes).decode('ascii')}"
+            content_parts = [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": data_url}},
+            ]
+            for _, r_bytes, r_mime, _ in valid_refs:
+                r_url = f"data:{r_mime};base64,{base64.b64encode(r_bytes).decode('ascii')}"
+                content_parts.append({"type": "image_url", "image_url": {"url": r_url}})
             url = (base_url or PROVIDER_DEFAULTS["OPENROUTER"]["base_url"]).rstrip("/") + "/chat/completions"
             payload = {
                 "model": (model or PROVIDER_DEFAULTS["OPENROUTER"]["image_model"]).strip(),
                 "modalities": ["image", "text"],
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": prompt},
-                            {"type": "image_url", "image_url": {"url": data_url}},
-                        ],
-                    }
-                ],
+                "messages": [{"role": "user", "content": content_parts}],
             }
             img_cfg = {}
             if aspect_ratio and aspect_ratio != "AUTO":
                 img_cfg["aspect_ratio"] = aspect_ratio
-            if image_size in ("1K", "2K", "4K"):
+            if image_size in ("1K", "2K", "4K", "8K"):
                 img_cfg["image_size"] = image_size
             if img_cfg:
                 payload["image_config"] = img_cfg
@@ -902,6 +916,8 @@ def edit_image(
             ext=ext,
             prompt=prompt,
             timeout=timeout,
+            extra_images=[(r[1], r[2], r[3]) for r in valid_refs],
+            transparent_bg=transparent_bg,
         )
     finally:
         if temp_path:

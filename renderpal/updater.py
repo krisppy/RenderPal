@@ -33,7 +33,7 @@ def _parse_ver(ver_str: str) -> tuple[int, ...]:
 
 
 def get_current_version_tuple() -> tuple[int, ...]:
-    """Read version from blender_manifest.toml (fallback (1, 0, 2))."""
+    """Read version from blender_manifest.toml (fallback (1, 1, 0))."""
     manifest = os.path.join(os.path.dirname(__file__), "blender_manifest.toml")
     try:
         with open(manifest, "r", encoding="utf-8") as fh:
@@ -43,7 +43,7 @@ def get_current_version_tuple() -> tuple[int, ...]:
                     return _parse_ver(m.group(1))
     except Exception:
         pass
-    return (1, 0, 2)
+    return (1, 1, 0)
 
 
 def get_current_version_str() -> str:

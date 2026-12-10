@@ -6,7 +6,16 @@ import threading
 import time
 
 import bpy
-from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
+from bpy.props import (
+    BoolProperty,
+    CollectionProperty,
+    EnumProperty,
+    FloatProperty,
+    FloatVectorProperty,
+    IntProperty,
+    PointerProperty,
+    StringProperty,
+)
 
 from . import blockout, edition, presets
 
@@ -15,6 +24,49 @@ class RenderPalLogItem(bpy.types.PropertyGroup):
     timestamp: StringProperty(default="")
     level: StringProperty(default="INFO")
     message: StringProperty(default="")
+
+
+REF_ROLE_ITEMS = (
+    ("HERO_PRODUCT", "Hero Product", "Place this exact product onto the 3D blockout hero placeholder"),
+    ("HERO_CHARACTER", "Hero Character", "Place this exact character onto the 3D blockout hero placeholder"),
+    ("STYLE_LIGHTING", "Style / Lighting", "Match the color palette, mood, and lighting of this reference"),
+    ("PROP_MATERIAL", "Prop / Material", "Use this reference for secondary props, surface textures, or materials"),
+)
+
+
+REF_FACING_ITEMS = (
+    ("AUTO", "Auto", "Let the AI infer subject orientation from the 3D blockout and prompt"),
+    ("TOWARD_CAMERA", "Toward Camera (Front)", "Orient the hero subject facing toward the camera (front / front 3/4 view)"),
+    ("AWAY_CAMERA", "Away from Camera (Rear)", "Orient the hero subject facing away from the camera (rear / rear 3/4 view)"),
+    ("LEFT", "Facing Left", "Orient the hero subject facing toward the left side of the frame"),
+    ("RIGHT", "Facing Right", "Orient the hero subject facing toward the right side of the frame"),
+)
+
+
+class RenderPalReferenceItem(bpy.types.PropertyGroup):
+    filepath: StringProperty(
+        name="Image",
+        description="Local path to the reference image (PNG, JPG, or WebP)",
+        subtype="FILE_PATH",
+        default="",
+    )
+    role: EnumProperty(
+        name="Role",
+        description="How the AI should use this reference image",
+        items=REF_ROLE_ITEMS,
+        default="HERO_PRODUCT",
+    )
+    facing: EnumProperty(
+        name="Facing",
+        description="Direction the hero subject should face relative to the camera",
+        items=REF_FACING_ITEMS,
+        default="AUTO",
+    )
+    hero_object: PointerProperty(
+        name="Target Object",
+        description="Optional 3D blockout placeholder object in your scene where this hero should be placed",
+        type=bpy.types.Object,
+    )
 
 
 class RenderPalState(bpy.types.PropertyGroup):
@@ -55,20 +107,23 @@ class RenderPalState(bpy.types.PropertyGroup):
         items=(
             ("AUTO", "Auto", "Match the captured Camera/Viewport aspect ratio"),
             ("16:9", "16:9", "Widescreen 16:9"),
+            ("21:9", "21:9", "Ultrawide Cinema 21:9"),
             ("1:1", "1:1", "Square 1:1"),
             ("4:3", "4:3", "Classic 4:3"),
             ("3:2", "3:2", "Photography 3:2"),
+            ("4:5", "4:5", "Portrait Social 4:5"),
             ("9:16", "9:16", "Vertical 9:16"),
         ),
         default="AUTO",
     )
     image_size: EnumProperty(
         name="Resolution",
-        description="Target AI output resolution (2K and 4K require RenderPal Pro and a supported model like Nano Banana 2 / 2.1)",
+        description="Target AI output resolution (2K, 4K, and 8K require RenderPal Pro; 8K requires Nano Banana 3)",
         items=(
             ("1K", "1K", "Standard 1K resolution"),
             ("2K", "2K" if edition.is_pro() else "2K (Pro)", "High-definition 2K resolution"),
             ("4K", "4K" if edition.is_pro() else "4K (Pro)", "Ultra-HD 4K resolution"),
+            ("8K", "8K" if edition.is_pro() else "8K (Pro)", "Ultra-8K resolution (Nano Banana 3 only)"),
         ),
         default="1K",
     )
@@ -92,6 +147,26 @@ class RenderPalState(bpy.types.PropertyGroup):
         description="Keep the hero object's base colors and decals intact; AI applies lighting, reflections, and surface wear only (Pro)",
         default=False,
     )
+    use_accent_hex: BoolProperty(
+        name="Exact Hex Color",
+        description="Enforce an exact brand or accent hex color swatch in the render",
+        default=False,
+    )
+    accent_color: FloatVectorProperty(
+        name="Accent Color",
+        description="Exact sRGB accent/brand color swatch translated to a hex code in the prompt",
+        subtype="COLOR_GAMMA",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(1.0, 0.157, 0.0),
+    )
+    show_references: BoolProperty(
+        name="Reference Images",
+        description="Attach up to 4 reference images (Hero Product, Character, Style, Material) for multi-image rendering (Pro)",
+        default=False,
+    )
+    references: CollectionProperty(type=RenderPalReferenceItem)
     blockout_idea: StringProperty(
         name="Scene Idea",
         description="Describe a scene or diorama to block out in low-poly 3D geometry",
@@ -240,6 +315,7 @@ def tag_redraw_view3d() -> None:
 
 def register() -> None:
     bpy.utils.register_class(RenderPalLogItem)
+    bpy.utils.register_class(RenderPalReferenceItem)
     bpy.utils.register_class(RenderPalState)
     bpy.types.WindowManager.renderpal = bpy.props.PointerProperty(type=RenderPalState)
 
@@ -252,4 +328,5 @@ def unregister() -> None:
     if hasattr(bpy.types.WindowManager, "renderpal"):
         del bpy.types.WindowManager.renderpal
     bpy.utils.unregister_class(RenderPalState)
+    bpy.utils.unregister_class(RenderPalReferenceItem)
     bpy.utils.unregister_class(RenderPalLogItem)

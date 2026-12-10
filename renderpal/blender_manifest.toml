@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "renderpal"
-version = "1.0.2"
+version = "1.1.0"
 name = "RenderPal"
 tagline = "AI model-guided scene renderer for Blender"
 maintainer = "KP Labs (Kris Pruekvimolphan)"
